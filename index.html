@@ -662,14 +662,25 @@
         return;
       }
 
+      // エリア検索: ボタン/チップ起点、またはキーワードが空のとき
+      const areaMode = useMapCenter || !query;
+      
       const center = state.map.getCenter();
       const params = new URLSearchParams({
         action: 'search',
-        q: query,
+        q: areaMode ? '' : query,          // エリア検索では入力欄の文字を使わない
         category: state.selectedCategory,
         lat: center.lat.toFixed(6),
         lng: center.lng.toFixed(6)
       });
+      
+      if (areaMode) {
+        const b = state.map.getBounds();   // いま見えている範囲
+        params.set('south', b.getSouth().toFixed(6));
+        params.set('west',  b.getWest().toFixed(6));
+        params.set('north', b.getNorth().toFixed(6));
+        params.set('east',  b.getEast().toFixed(6));
+      }
 
       showLoading('スポットを検索中...');
       try {
@@ -685,10 +696,10 @@
         } else {
           showToast(`${state.searchResults.length}件のスポットが見つかりました`);
           // キーワード検索時は最初の結果にフィット
-          if (!useMapCenter && query) {
-            const bounds = L.latLngBounds(state.searchResults.map(s => [s.lat, s.lng]));
-            state.map.fitBounds(bounds, { padding: [50, 120], maxZoom: 15 });
-          }
+        if (!areaMode) {
+          const bounds = L.latLngBounds(state.searchResults.map(s => [s.lat, s.lng]));
+          state.map.fitBounds(bounds, { padding: [50, 120], maxZoom: 15 });
+        }
         }
       } catch (err) {
         showToast('検索エラー: ' + err.message);
