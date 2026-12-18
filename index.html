@@ -33,6 +33,10 @@
   <!-- Leaflet CSS & JS -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"></script>
 
   <!-- Lucide Icons -->
   <script src="https://unpkg.com/lucide@latest"></script>
@@ -463,10 +467,23 @@
       }).setView([35.6812, 139.7671], 14);
 
       // 国土地理院タイル（キー不要・標準地図）
-      L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', {
-        attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>',
-        maxZoom: 18
-      }).addTo(state.map);
+      let baseLayer;
+      try {
+        baseLayer = L.maplibreGL({
+          style: 'https://tiles.openfreemap.org/styles/liberty',
+          attribution:
+            '<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> ' +
+            '© <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> ' +
+            'Data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
+        });
+      } catch (e) {
+        // プラグイン読み込み失敗・WebGL非対応時は地理院タイルにフォールバック
+        baseLayer = L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', {
+          attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>',
+          maxZoom: 18
+        });
+      }
+      baseLayer.addTo(state.map);
 
       state.markerLayer = L.layerGroup().addTo(state.map);
 
@@ -545,9 +562,19 @@
       document.getElementById('detail-backdrop').addEventListener('click', closeDetailSheet);
 
       // お気に入りボタン
-      document.getElementById('d-btn-fav').addEventListener('click', () => {
-        state.formState.is_favorite = !state.formState.is_favorite;
+      document.getElementById('d-btn-fav').addEventListener('click', async () => {
+        const prev = state.formState.is_favorite;
+        state.formState.is_favorite = !prev;
         renderFavoriteButton();
+      
+        const ok = await persistCurrentSpot({
+          closeSheet: false,
+          message: state.formState.is_favorite ? 'お気に入りに追加しました' : 'お気に入りを解除しました'
+        });
+        if (!ok) {            // 失敗したら元に戻す
+          state.formState.is_favorite = prev;
+          renderFavoriteButton();
+        }
       });
 
       // 営業時間トグル
@@ -675,10 +702,9 @@
       }
     }
 
-    async function handleSaveSpot(e) {
-      e.preventDefault();
-      if (!state.currentSpot || !state.gasUrl) return;
-
+    async function persistCurrentSpot({ closeSheet = true, message = 'マイリストに保存しました' } = {}) {
+      if (!state.currentSpot || !state.gasUrl) return false;
+    
       const payloadSpot = {
         ...state.currentSpot,
         is_favorite: state.formState.is_favorite,
@@ -687,7 +713,7 @@
         dog_tags: state.formState.dog_tags,
         memo: document.getElementById('d-memo').value.trim()
       };
-
+    
       showLoading('保存中...');
       try {
         const res = await fetch(state.gasUrl, {
@@ -697,24 +723,36 @@
         });
         const json = await res.json();
         if (json.status !== 'ok') throw new Error(json.message || '保存失敗');
-
+    
         const saved = json.data;
+        state.currentSpot = { ...state.currentSpot, ...saved };
         const idx = state.savedSpots.findIndex(s => s.place_id === saved.place_id);
-        if (idx >= 0) {
-          state.savedSpots[idx] = saved;
-        } else {
-          state.savedSpots.unshift(saved);
-        }
-
+        if (idx >= 0) state.savedSpots[idx] = saved;
+        else state.savedSpots.unshift(saved);
+    
         renderMarkers();
         renderSavedList();
-        closeDetailSheet();
-        showToast('マイリストに保存しました');
+    
+        if (closeSheet) {
+          closeDetailSheet();
+        } else {
+          // シットを開いたまま、保存済み表示に切り替える
+          document.getElementById('d-btn-delete').classList.remove('hidden');
+          document.getElementById('d-btn-save').textContent = '記録を更新';
+        }
+        showToast(message);
+        return true;
       } catch (err) {
         showToast('保存エラー: ' + err.message);
+        return false;
       } finally {
         hideLoading();
       }
+    }
+    
+    async function handleSaveSpot(e) {
+      e.preventDefault();
+      await persistCurrentSpot();
     }
 
     async function handleDeleteSpot() {
