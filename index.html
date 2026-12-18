@@ -1,0 +1,1155 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>WanMap — 愛犬とお出かけマップ</title>
+
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'Noto Sans JP', 'sans-serif'],
+          },
+          colors: {
+            brand: {
+              50: '#f8fafc',
+              900: '#0f172a',
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <!-- Leaflet CSS & JS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <style>
+    html, body {
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background-color: #f8fafc;
+      color: #0f172a;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* Leaflet カスタム調整 */
+    .leaflet-container {
+      font-family: 'Inter', 'Noto Sans JP', sans-serif;
+      z-index: 1;
+    }
+    .leaflet-control-attribution {
+      font-size: 9px !important;
+      background: rgba(255, 255, 255, 0.7) !important;
+      margin-bottom: 68px !important;
+    }
+
+    /* スクロールバー非表示（チップ横スクロール用） */
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    /* ボトムシートアニメーション */
+    .sheet-backdrop {
+      transition: opacity 0.25s ease;
+    }
+    .sheet-panel {
+      transition: transform 0.3s cubic-bezier(0.32, 0.72, 0, 1);
+    }
+
+    /* カスタムピン */
+    .wan-pin {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 34px;
+      height: 34px;
+      border-radius: 50% 50% 50% 0;
+      transform: rotate(-45deg);
+      border: 2.5px solid #ffffff;
+      box-shadow: 0 4px 10px rgba(15, 23, 42, 0.25);
+      transition: transform 0.15s ease;
+    }
+    .wan-pin-inner {
+      transform: rotate(45deg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #ffffff;
+    }
+    .wan-pin.pin-search { background-color: #334155; }
+    .wan-pin.pin-want   { background-color: #d97706; }
+    .wan-pin.pin-visited{ background-color: #059669; }
+    .wan-pin.pin-fav    { background-color: #e11d48; }
+  </style>
+</head>
+<body class="flex flex-col h-[100dvh] select-none">
+
+  <!-- ==================== メインコンテンツエリア ==================== -->
+  <div class="relative flex-1 overflow-hidden">
+
+    <!-- ---------- 1. マップ画面 ---------- -->
+    <div id="view-map" class="absolute inset-0">
+      <div id="map" class="w-full h-full"></div>
+
+      <!-- 上部フローティング検索UI -->
+      <div class="absolute top-3 left-3 right-3 z-[400] flex flex-col gap-2 pointer-events-none">
+        <div class="flex items-center gap-2 pointer-events-auto">
+          <form id="search-form" class="flex-1 flex items-center bg-white/95 backdrop-blur-md rounded-2xl shadow-lg shadow-slate-900/5 border border-slate-200/80 px-3.5 h-12">
+            <i data-lucide="search" class="w-4 h-4 text-slate-400 shrink-0 mr-2.5"></i>
+            <input
+              id="search-input"
+              type="text"
+              placeholder="エリア・駅名・店名で検索..."
+              class="w-full bg-transparent text-sm text-slate-800 placeholder-slate-400 focus:outline-none"
+            >
+            <button type="button" id="btn-clear-search" class="hidden p-1 text-slate-400 hover:text-slate-600">
+              <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+            <button type="submit" class="ml-1.5 px-3 py-1.5 bg-slate-900 text-white text-xs font-medium rounded-xl hover:bg-slate-800 active:scale-95 transition">
+              検索
+            </button>
+          </form>
+
+          <!-- 設定ボタン -->
+          <button id="btn-open-settings" class="w-12 h-12 flex items-center justify-center bg-white/95 backdrop-blur-md rounded-2xl shadow-lg shadow-slate-900/5 border border-slate-200/80 text-slate-700 hover:text-slate-900 active:scale-95 transition" title="GAS設定">
+            <i data-lucide="settings" class="w-5 h-5"></i>
+          </button>
+        </div>
+
+        <!-- カテゴリ絞り込みチップ -->
+        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1 pointer-events-auto">
+          <button data-cat="all" class="cat-chip px-3.5 py-1.5 rounded-full text-xs font-medium shadow-sm transition whitespace-nowrap bg-slate-900 text-white">
+            すべて
+          </button>
+          <button data-cat="dog_cafe" class="cat-chip px-3.5 py-1.5 rounded-full text-xs font-medium shadow-sm transition whitespace-nowrap bg-white/95 text-slate-700 border border-slate-200">
+            ドッグカフェ
+          </button>
+          <button data-cat="terrace_cafe" class="cat-chip px-3.5 py-1.5 rounded-full text-xs font-medium shadow-sm transition whitespace-nowrap bg-white/95 text-slate-700 border border-slate-200">
+            テラスOKカフェ
+          </button>
+          <button data-cat="park" class="cat-chip px-3.5 py-1.5 rounded-full text-xs font-medium shadow-sm transition whitespace-nowrap bg-white/95 text-slate-700 border border-slate-200">
+            公園・ドッグラン
+          </button>
+        </div>
+      </div>
+
+      <!-- このエリアを検索ボタン（地図移動時に表示） -->
+      <div id="area-search-wrap" class="hidden absolute top-[116px] left-1/2 -translate-x-1/2 z-[400]">
+        <button id="btn-search-area" class="flex items-center gap-1.5 px-4 py-2 bg-white text-slate-800 text-xs font-semibold rounded-full shadow-lg border border-slate-200 hover:bg-slate-50 active:scale-95 transition">
+          <i data-lucide="rotate-cw" class="w-3.5 h-3.5"></i>
+          このエリアを検索
+        </button>
+      </div>
+
+      <!-- 右下フローティングボタン（現在地・手動追加） -->
+      <div class="absolute right-3 bottom-6 z-[400] flex flex-col gap-2.5">
+        <button id="btn-manual-add-map" class="w-12 h-12 flex items-center justify-center bg-slate-900 text-white rounded-2xl shadow-lg shadow-slate-900/20 active:scale-95 transition" title="スポットを手動追加">
+          <i data-lucide="plus" class="w-5 h-5"></i>
+        </button>
+        <button id="btn-locate" class="w-12 h-12 flex items-center justify-center bg-white text-slate-700 rounded-2xl shadow-lg border border-slate-200 active:scale-95 transition" title="現在地へ移動">
+          <i data-lucide="crosshair" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- ピンの凡例（左下） -->
+      <div class="absolute left-3 bottom-6 z-[400] bg-white/90 backdrop-blur-sm px-2.5 py-1.5 rounded-xl border border-slate-200/80 shadow-sm flex items-center gap-2.5 text-[10px] font-medium text-slate-600">
+        <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-slate-700"></span>検索</span>
+        <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-amber-600"></span>行きたい</span>
+        <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-emerald-600"></span>行った</span>
+        <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-rose-600"></span>お気に入り</span>
+      </div>
+    </div>
+
+    <!-- ---------- 2. マイリスト画面 ---------- -->
+    <div id="view-list" class="hidden absolute inset-0 bg-slate-50 flex flex-col">
+      <!-- ヘッダー -->
+      <header class="bg-white border-b border-slate-200 px-4 pt-4 pb-3 shrink-0">
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <h1 class="text-lg font-bold tracking-tight text-slate-900">マイリスト</h1>
+            <p id="list-count" class="text-xs text-slate-500">0件のスポット</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button id="btn-sync-list" class="p-2 text-slate-500 hover:text-slate-900 rounded-xl hover:bg-slate-100 transition" title="再読み込み">
+              <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+            </button>
+            <button id="btn-manual-add-list" class="flex items-center gap-1 px-3 py-2 bg-slate-900 text-white text-xs font-medium rounded-xl active:scale-95 transition">
+              <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+              手動追加
+            </button>
+          </div>
+        </div>
+
+        <!-- フィルター＆ソート -->
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <button data-filter="all" class="list-filter-chip px-3 py-1.5 rounded-full text-xs font-medium bg-slate-900 text-white whitespace-nowrap">すべて</button>
+            <button data-filter="favorite" class="list-filter-chip px-3 py-1.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600 whitespace-nowrap">お気に入り</button>
+            <button data-filter="want" class="list-filter-chip px-3 py-1.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600 whitespace-nowrap">行きたい</button>
+            <button data-filter="visited" class="list-filter-chip px-3 py-1.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600 whitespace-nowrap">行った</button>
+          </div>
+          <select id="list-sort" class="text-xs bg-slate-100 text-slate-700 font-medium rounded-lg px-2 py-1.5 focus:outline-none shrink-0">
+            <option value="updated">新着順</option>
+            <option value="rating">評価順</option>
+          </select>
+        </div>
+      </header>
+
+      <!-- リスト本体 -->
+      <div id="saved-list-container" class="flex-1 overflow-y-auto p-4 space-y-3 pb-24">
+        <!-- JSで描画 -->
+      </div>
+    </div>
+
+  </div>
+
+  <!-- ==================== ボトムナビゲーション ==================== -->
+  <nav class="h-16 bg-white border-t border-slate-200 flex items-center justify-around shrink-0 z-[450] pb-[env(safe-area-inset-bottom)]">
+    <button id="tab-map" class="flex flex-col items-center justify-center w-full h-full text-slate-900 font-semibold transition">
+      <i data-lucide="map-pin" class="w-5 h-5 mb-0.5"></i>
+      <span class="text-[11px]">マップ検索</span>
+    </button>
+    <button id="tab-list" class="flex flex-col items-center justify-center w-full h-full text-slate-400 font-medium transition">
+      <i data-lucide="bookmark" class="w-5 h-5 mb-0.5"></i>
+      <span class="text-[11px]">マイリスト</span>
+    </button>
+  </nav>
+
+  <!-- ==================== 詳細・記録ボトムシート ==================== -->
+  <div id="detail-modal" class="hidden fixed inset-0 z-[500] flex items-end justify-center">
+    <div id="detail-backdrop" class="sheet-backdrop absolute inset-0 bg-slate-900/40 backdrop-blur-[2px] opacity-0"></div>
+    <div id="detail-panel" class="sheet-panel relative w-full max-w-lg bg-white rounded-t-3xl shadow-2xl max-h-[88dvh] flex flex-col translate-y-full">
+      <!-- ハンドルバー -->
+      <div class="flex justify-center pt-3 pb-1 shrink-0">
+        <div class="w-10 h-1 bg-slate-300 rounded-full"></div>
+      </div>
+
+      <!-- スクロール領域 -->
+      <div class="overflow-y-auto px-5 pb-6 pt-1 space-y-5">
+        <!-- ヘッダー情報 -->
+        <div class="flex items-start justify-between gap-3">
+          <div class="flex-1 min-w-0">
+            <div class="flex items-center gap-1.5 flex-wrap mb-1">
+              <span id="d-category" class="px-2 py-0.5 bg-slate-100 text-slate-700 text-[11px] font-semibold rounded-md">カフェ</span>
+              <span id="d-allows-dogs" class="hidden px-2 py-0.5 text-[11px] font-semibold rounded-md"></span>
+              <span id="d-google-rating" class="hidden items-center gap-0.5 text-xs text-slate-500 font-medium">
+                <i data-lucide="star" class="w-3.5 h-3.5 fill-amber-400 text-amber-400"></i>
+                <span></span>
+              </span>
+            </div>
+            <h2 id="d-name" class="text-lg font-bold text-slate-900 leading-snug">スポット名</h2>
+            <p id="d-address" class="text-xs text-slate-500 mt-0.5"></p>
+          </div>
+          <!-- お気に入りハート -->
+          <button id="d-btn-fav" type="button" class="p-2.5 rounded-full bg-slate-100 text-slate-400 hover:bg-rose-50 transition shrink-0">
+            <i data-lucide="heart" class="w-5 h-5"></i>
+          </button>
+        </div>
+
+        <!-- 外部リンク＆営業時間 -->
+        <div class="flex items-center gap-2">
+          <a id="d-maps-link" href="#" target="_blank" rel="noopener noreferrer" class="flex-1 flex items-center justify-center gap-1.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold rounded-xl transition">
+            <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
+            Googleマップで開く
+          </a>
+          <button id="d-btn-hours" type="button" class="hidden flex items-center justify-center gap-1 px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl transition">
+            <i data-lucide="clock" class="w-3.5 h-3.5"></i>
+            営業時間
+          </button>
+        </div>
+        <div id="d-hours-box" class="hidden bg-slate-50 border border-slate-200/80 rounded-xl p-3 text-xs text-slate-600 space-y-1"></div>
+
+        <hr class="border-slate-100">
+
+        <!-- 自分たちの記録フォーム -->
+        <form id="record-form" class="space-y-4">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-slate-500 uppercase tracking-wider">自分たちの記録</span>
+            <!-- ステータス切替 -->
+            <div class="inline-flex bg-slate-100 p-0.5 rounded-xl">
+              <button type="button" data-status="行きたい" class="status-btn px-3 py-1 text-xs font-semibold rounded-lg transition">行きたい</button>
+              <button type="button" data-status="行った" class="status-btn px-3 py-1 text-xs font-semibold rounded-lg transition">行った</button>
+            </div>
+          </div>
+
+          <!-- 星評価 -->
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1.5">評価</label>
+            <div id="rating-stars" class="flex items-center gap-1.5">
+              <!-- JSで5つ生成 -->
+            </div>
+          </div>
+
+          <!-- 犬向け条件タグ -->
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1.5">条件タグ（複数選択可）</label>
+            <div id="dog-tags-container" class="flex flex-wrap gap-1.5">
+              <!-- JSで生成 -->
+            </div>
+          </div>
+
+          <!-- メモ -->
+          <div>
+            <label for="d-memo" class="block text-xs font-semibold text-slate-700 mb-1.5">メモ</label>
+            <textarea
+              id="d-memo"
+              rows="3"
+              placeholder="テラス席の雰囲気、おすすめメニュー、駐車場の広さなど..."
+              class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800 placeholder-slate-400 focus:bg-white focus:border-slate-900 focus:outline-none transition resize-none"
+            ></textarea>
+          </div>
+
+          <!-- アクションボタン -->
+          <div class="flex items-center gap-2 pt-1">
+            <button id="d-btn-delete" type="button" class="hidden px-4 py-3 rounded-xl border border-rose-200 text-rose-600 text-sm font-semibold hover:bg-rose-50 active:scale-95 transition">
+              削除
+            </button>
+            <button id="d-btn-save" type="submit" class="flex-1 py-3 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 active:scale-95 transition">
+              マイリストに保存
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 手動スポット追加モーダル ==================== -->
+  <div id="manual-modal" class="hidden fixed inset-0 z-[520] flex items-center justify-center p-4">
+    <div id="manual-backdrop" class="absolute inset-0 bg-slate-900/40 backdrop-blur-[2px]"></div>
+    <div class="relative w-full max-w-md bg-white rounded-3xl shadow-2xl p-5 max-h-[85dvh] overflow-y-auto">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-base font-bold text-slate-900">スポットを手動追加</h3>
+        <button id="btn-close-manual" class="p-1.5 text-slate-400 hover:text-slate-700 rounded-full">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <p class="text-xs text-slate-500 mb-4">現在の地図の中心位置にピンを登録します。</p>
+
+      <form id="manual-form" class="space-y-3.5">
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">スポット名 <span class="text-rose-500">*</span></label>
+          <input id="m-name" type="text" required placeholder="例：〇〇公園の穴場カフェ" class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm focus:border-slate-900 focus:outline-none">
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">カテゴリ</label>
+          <select id="m-category" class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm bg-white focus:border-slate-900 focus:outline-none">
+            <option value="カフェ">カフェ</option>
+            <option value="公園">公園</option>
+            <option value="ドッグラン">ドッグラン</option>
+            <option value="その他">その他</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">住所（任意）</label>
+          <input id="m-address" type="text" placeholder="東京都〇〇区..." class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm focus:border-slate-900 focus:outline-none">
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">メモ（任意）</label>
+          <textarea id="m-memo" rows="2" placeholder="特徴やメモ..." class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none resize-none"></textarea>
+        </div>
+        <button type="submit" class="w-full py-3 bg-slate-900 text-white text-sm font-semibold rounded-xl hover:bg-slate-800 active:scale-95 transition">
+          登録する
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== 設定モーダル（GAS URL設定） ==================== -->
+  <div id="settings-modal" class="hidden fixed inset-0 z-[550] flex items-center justify-center p-4">
+    <div id="settings-backdrop" class="absolute inset-0 bg-slate-900/40 backdrop-blur-[2px]"></div>
+    <div class="relative w-full max-w-md bg-white rounded-3xl shadow-2xl p-5">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-base font-bold text-slate-900">API設定</h3>
+        <button id="btn-close-settings" class="p-1.5 text-slate-400 hover:text-slate-700 rounded-full">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <p class="text-xs text-slate-500 mb-3 leading-relaxed">
+        デプロイした Google Apps Script（ウェブアプリ）のURLを入力してください。ブラウザ内に保存されます。
+      </p>
+      <form id="settings-form" class="space-y-3">
+        <input
+          id="input-gas-url"
+          type="url"
+          required
+          placeholder="https://script.google.com/macros/s/.../exec"
+          class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-xs focus:border-slate-900 focus:outline-none"
+        >
+        <button type="submit" class="w-full py-2.5 bg-slate-900 text-white text-sm font-semibold rounded-xl hover:bg-slate-800 transition">
+          保存して接続
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== ローディング＆トースト ==================== -->
+  <div id="loading-overlay" class="hidden fixed inset-0 z-[600] bg-white/50 backdrop-blur-[1px] flex items-center justify-center">
+    <div class="bg-slate-900 text-white px-4 py-2.5 rounded-2xl shadow-xl flex items-center gap-2.5 text-xs font-medium">
+      <div class="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
+      <span id="loading-text">読み込み中...</span>
+    </div>
+  </div>
+
+  <div id="toast" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-[650] bg-slate-900 text-white text-xs font-medium px-4 py-2.5 rounded-full shadow-lg whitespace-nowrap">
+  </div>
+
+  <!-- ==================== アプリケーションロジック ==================== -->
+  <script>
+    // ★ここにGASのウェブアプリURLを直接埋め込むと、初回設定なしで起動できます
+    const DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbzTi68LAlsaKs-gmHZ605kBajEQSaJ9P6Znq8FnynlMAERSrJos4H0upENmbqSP0iFz/exec';
+
+    const DOG_TAG_OPTIONS = [
+      '店内OK',
+      'テラスのみ',
+      '大型犬OK',
+      'ドッグラン併設',
+      '犬用メニューあり',
+      '駐車場あり'
+    ];
+
+    // 状態管理
+    const state = {
+      gasUrl: localStorage.getItem('wanmap_gas_url') || DEFAULT_GAS_URL,
+      map: null,
+      markerLayer: null,
+      userLocationMarker: null,
+      selectedCategory: 'all',
+      savedSpots: [],     // スプレッドシート保存済み
+      searchResults: [],  // 外部API検索結果
+      currentSpot: null,  // 詳細シートで開いているスポット
+      formState: {
+        is_favorite: false,
+        status: '行きたい',
+        rating: 0,
+        dog_tags: []
+      },
+      listFilter: 'all',
+      listSort: 'updated'
+    };
+
+    // ==================== 初期化 ====================
+    document.addEventListener('DOMContentLoaded', () => {
+      lucide.createIcons();
+      initMap();
+      initUIEvents();
+
+      if (!state.gasUrl) {
+        openSettingsModal();
+      } else {
+        loadSavedSpots();
+      }
+    });
+
+    function initMap() {
+      // デフォルトは東京駅周辺
+      state.map = L.map('map', {
+        zoomControl: false,
+        tap: false
+      }).setView([35.6812, 139.7671], 14);
+
+      // シンプルモダンな地図タイル (CartoDB Positron)
+      L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+        attribution: '© OpenStreetMap © CARTO',
+        subdomains: 'abcd',
+        maxZoom: 19
+      }).addTo(state.map);
+
+      state.markerLayer = L.layerGroup().addTo(state.map);
+
+      // 地図移動で「このエリアを検索」ボタンを表示
+      state.map.on('moveend', () => {
+        if (state.gasUrl) {
+          document.getElementById('area-search-wrap').classList.remove('hidden');
+        }
+      });
+    }
+
+    // ==================== UIイベント登録 ====================
+    function initUIEvents() {
+      // タブ切替
+      document.getElementById('tab-map').addEventListener('click', () => switchTab('map'));
+      document.getElementById('tab-list').addEventListener('click', () => switchTab('list'));
+
+      // 検索フォーム
+      const searchInput = document.getElementById('search-input');
+      const clearBtn = document.getElementById('btn-clear-search');
+
+      searchInput.addEventListener('input', () => {
+        clearBtn.classList.toggle('hidden', !searchInput.value);
+      });
+      clearBtn.addEventListener('click', () => {
+        searchInput.value = '';
+        clearBtn.classList.add('hidden');
+      });
+
+      document.getElementById('search-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        executeSearch(searchInput.value.trim(), false);
+      });
+
+      // カテゴリチップ
+      document.querySelectorAll('.cat-chip').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.selectedCategory = btn.dataset.cat;
+          document.querySelectorAll('.cat-chip').forEach(b => {
+            const active = b.dataset.cat === state.selectedCategory;
+            b.className = active
+              ? 'cat-chip px-3.5 py-1.5 rounded-full text-xs font-medium shadow-sm transition whitespace-nowrap bg-slate-900 text-white'
+              : 'cat-chip px-3.5 py-1.5 rounded-full text-xs font-medium shadow-sm transition whitespace-nowrap bg-white/95 text-slate-700 border border-slate-200';
+          });
+          if (state.gasUrl) {
+            executeSearch(searchInput.value.trim(), true);
+          }
+        });
+      });
+
+      // このエリアを検索
+      document.getElementById('btn-search-area').addEventListener('click', () => {
+        document.getElementById('area-search-wrap').classList.add('hidden');
+        executeSearch(searchInput.value.trim(), true);
+      });
+
+      // 現在地取得
+      document.getElementById('btn-locate').addEventListener('click', locateUser);
+
+      // 設定モーダル
+      document.getElementById('btn-open-settings').addEventListener('click', openSettingsModal);
+      document.getElementById('btn-close-settings').addEventListener('click', closeSettingsModal);
+      document.getElementById('settings-backdrop').addEventListener('click', closeSettingsModal);
+      document.getElementById('settings-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const url = document.getElementById('input-gas-url').value.trim();
+        if (!url) return;
+        state.gasUrl = url;
+        localStorage.setItem('wanmap_gas_url', url);
+        closeSettingsModal();
+        showToast('API設定を保存しました');
+        loadSavedSpots();
+      });
+
+      // 詳細ボトムシート閉じる
+      document.getElementById('detail-backdrop').addEventListener('click', closeDetailSheet);
+
+      // お気に入りボタン
+      document.getElementById('d-btn-fav').addEventListener('click', () => {
+        state.formState.is_favorite = !state.formState.is_favorite;
+        renderFavoriteButton();
+      });
+
+      // 営業時間トグル
+      document.getElementById('d-btn-hours').addEventListener('click', () => {
+        document.getElementById('d-hours-box').classList.toggle('hidden');
+      });
+
+      // ステータスボタン
+      document.querySelectorAll('.status-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.formState.status = btn.dataset.status;
+          renderStatusButtons();
+        });
+      });
+
+      // 保存・削除
+      document.getElementById('record-form').addEventListener('submit', handleSaveSpot);
+      document.getElementById('d-btn-delete').addEventListener('click', handleDeleteSpot);
+
+      // 手動追加モーダル
+      document.getElementById('btn-manual-add-map').addEventListener('click', openManualModal);
+      document.getElementById('btn-manual-add-list').addEventListener('click', openManualModal);
+      document.getElementById('btn-close-manual').addEventListener('click', closeManualModal);
+      document.getElementById('manual-backdrop').addEventListener('click', closeManualModal);
+      document.getElementById('manual-form').addEventListener('submit', handleManualAdd);
+
+      // マイリスト絞り込み＆並び替え
+      document.querySelectorAll('.list-filter-chip').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.listFilter = btn.dataset.filter;
+          document.querySelectorAll('.list-filter-chip').forEach(b => {
+            const active = b.dataset.filter === state.listFilter;
+            b.className = active
+              ? 'list-filter-chip px-3 py-1.5 rounded-full text-xs font-medium bg-slate-900 text-white whitespace-nowrap'
+              : 'list-filter-chip px-3 py-1.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600 whitespace-nowrap';
+          });
+          renderSavedList();
+        });
+      });
+
+      document.getElementById('list-sort').addEventListener('change', (e) => {
+        state.listSort = e.target.value;
+        renderSavedList();
+      });
+
+      document.getElementById('btn-sync-list').addEventListener('click', loadSavedSpots);
+    }
+
+    function switchTab(tab) {
+      const isMap = tab === 'map';
+      document.getElementById('view-map').classList.toggle('hidden', !isMap);
+      document.getElementById('view-list').classList.toggle('hidden', isMap);
+
+      document.getElementById('tab-map').className = isMap
+        ? 'flex flex-col items-center justify-center w-full h-full text-slate-900 font-semibold transition'
+        : 'flex flex-col items-center justify-center w-full h-full text-slate-400 font-medium transition';
+
+      document.getElementById('tab-list').className = !isMap
+        ? 'flex flex-col items-center justify-center w-full h-full text-slate-900 font-semibold transition'
+        : 'flex flex-col items-center justify-center w-full h-full text-slate-400 font-medium transition';
+
+      if (isMap) {
+        setTimeout(() => state.map.invalidateSize(), 50);
+      } else {
+        renderSavedList();
+      }
+    }
+
+    // ==================== API通信 ====================
+    async function loadSavedSpots() {
+      if (!state.gasUrl) return;
+      showLoading('マイリストを読み込み中...');
+      try {
+        const res = await fetch(`${state.gasUrl}?action=list`);
+        const json = await res.json();
+        if (json.status !== 'ok') throw new Error(json.message || '読み込みエラー');
+        state.savedSpots = json.data || [];
+        renderMarkers();
+        renderSavedList();
+      } catch (err) {
+        showToast('エラー: ' + err.message);
+      } finally {
+        hideLoading();
+      }
+    }
+
+    async function executeSearch(query, useMapCenter) {
+      if (!state.gasUrl) {
+        openSettingsModal();
+        return;
+      }
+
+      const center = state.map.getCenter();
+      const params = new URLSearchParams({
+        action: 'search',
+        q: query,
+        category: state.selectedCategory,
+        lat: center.lat.toFixed(6),
+        lng: center.lng.toFixed(6)
+      });
+
+      showLoading('スポットを検索中...');
+      try {
+        const res = await fetch(`${state.gasUrl}?${params.toString()}`);
+        const json = await res.json();
+        if (json.status !== 'ok') throw new Error(json.message || '検索エラー');
+
+        state.searchResults = json.data || [];
+        renderMarkers();
+
+        if (state.searchResults.length === 0) {
+          showToast('該当するスポットが見つかりませんでした');
+        } else {
+          showToast(`${state.searchResults.length}件のスポットが見つかりました`);
+          // キーワード検索時は最初の結果にフィット
+          if (!useMapCenter && query) {
+            const bounds = L.latLngBounds(state.searchResults.map(s => [s.lat, s.lng]));
+            state.map.fitBounds(bounds, { padding: [50, 120], maxZoom: 15 });
+          }
+        }
+      } catch (err) {
+        showToast('検索エラー: ' + err.message);
+      } finally {
+        hideLoading();
+      }
+    }
+
+    async function handleSaveSpot(e) {
+      e.preventDefault();
+      if (!state.currentSpot || !state.gasUrl) return;
+
+      const payloadSpot = {
+        ...state.currentSpot,
+        is_favorite: state.formState.is_favorite,
+        status: state.formState.status,
+        rating: state.formState.rating,
+        dog_tags: state.formState.dog_tags,
+        memo: document.getElementById('d-memo').value.trim()
+      };
+
+      showLoading('保存中...');
+      try {
+        const res = await fetch(state.gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'save', spot: payloadSpot })
+        });
+        const json = await res.json();
+        if (json.status !== 'ok') throw new Error(json.message || '保存失敗');
+
+        const saved = json.data;
+        const idx = state.savedSpots.findIndex(s => s.place_id === saved.place_id);
+        if (idx >= 0) {
+          state.savedSpots[idx] = saved;
+        } else {
+          state.savedSpots.unshift(saved);
+        }
+
+        renderMarkers();
+        renderSavedList();
+        closeDetailSheet();
+        showToast('マイリストに保存しました');
+      } catch (err) {
+        showToast('保存エラー: ' + err.message);
+      } finally {
+        hideLoading();
+      }
+    }
+
+    async function handleDeleteSpot() {
+      if (!state.currentSpot || !state.gasUrl) return;
+      if (!confirm(`「${state.currentSpot.name}」をマイリストから削除しますか？`)) return;
+
+      showLoading('削除中...');
+      try {
+        const res = await fetch(state.gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'delete', place_id: state.currentSpot.place_id })
+        });
+        const json = await res.json();
+        if (json.status !== 'ok') throw new Error(json.message || '削除失敗');
+
+        state.savedSpots = state.savedSpots.filter(s => s.place_id !== state.currentSpot.place_id);
+        renderMarkers();
+        renderSavedList();
+        closeDetailSheet();
+        showToast('削除しました');
+      } catch (err) {
+        showToast('削除エラー: ' + err.message);
+      } finally {
+        hideLoading();
+      }
+    }
+
+    async function handleManualAdd(e) {
+      e.preventDefault();
+      if (!state.gasUrl) {
+        openSettingsModal();
+        return;
+      }
+
+      const center = state.map.getCenter();
+      const name = document.getElementById('m-name').value.trim();
+      const category = document.getElementById('m-category').value;
+      const address = document.getElementById('m-address').value.trim();
+      const memo = document.getElementById('m-memo').value.trim();
+
+      const spot = {
+        name,
+        category,
+        address,
+        lat: Number(center.lat.toFixed(6)),
+        lng: Number(center.lng.toFixed(6)),
+        google_maps_url: `https://www.google.com/maps/search/?api=1&query=${center.lat},${center.lng}`,
+        is_favorite: false,
+        status: '行きたい',
+        rating: 0,
+        dog_tags: [],
+        memo
+      };
+
+      showLoading('登録中...');
+      try {
+        const res = await fetch(state.gasUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'save', spot })
+        });
+        const json = await res.json();
+        if (json.status !== 'ok') throw new Error(json.message || '登録失敗');
+
+        state.savedSpots.unshift(json.data);
+        renderMarkers();
+        renderSavedList();
+        closeManualModal();
+        document.getElementById('manual-form').reset();
+        showToast('スポットを登録しました');
+      } catch (err) {
+        showToast('登録エラー: ' + err.message);
+      } finally {
+        hideLoading();
+      }
+    }
+
+    // ==================== 地図マーカー描画 ====================
+    function renderMarkers() {
+      state.markerLayer.clearLayers();
+
+      const savedMap = new Map(state.savedSpots.map(s => [s.place_id, s]));
+
+      // 1. 検索結果（未保存のもののみ表示）
+      state.searchResults.forEach(spot => {
+        if (savedMap.has(spot.place_id)) return;
+        addMarker(spot, false);
+      });
+
+      // 2. 保存済みスポット（優先して上に表示）
+      state.savedSpots.forEach(spot => {
+        if (spot.lat && spot.lng) {
+          addMarker(spot, true);
+        }
+      });
+    }
+
+    function addMarker(spot, isSaved) {
+      let pinClass = 'pin-search';
+      let iconSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/></svg>';
+
+      if (isSaved) {
+        if (spot.is_favorite) {
+          pinClass = 'pin-fav';
+          iconSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>';
+        } else if (spot.status === '行った') {
+          pinClass = 'pin-visited';
+          iconSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+        } else {
+          pinClass = 'pin-want';
+          iconSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
+        }
+      }
+
+      const icon = L.divIcon({
+        className: 'custom-div-icon',
+        html: `<div class="wan-pin ${pinClass}"><div class="wan-pin-inner">${iconSvg}</div></div>`,
+        iconSize: [34, 34],
+        iconAnchor: [17, 34]
+      });
+
+      const marker = L.marker([spot.lat, spot.lng], {
+        icon,
+        zIndexOffset: isSaved ? 500 : 100
+      });
+
+      marker.on('click', () => openDetailSheet(spot, isSaved));
+      marker.addTo(state.markerLayer);
+    }
+
+    // ==================== 現在地取得 ====================
+    function locateUser() {
+      if (!navigator.geolocation) {
+        showToast('この端末は位置情報に対応していません');
+        return;
+      }
+      showLoading('現在地を取得中...');
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          hideLoading();
+          const { latitude, longitude } = pos.coords;
+          state.map.setView([latitude, longitude], 15);
+
+          if (state.userLocationMarker) {
+            state.map.removeLayer(state.userLocationMarker);
+          }
+          state.userLocationMarker = L.circleMarker([latitude, longitude], {
+            radius: 7,
+            fillColor: '#2563eb',
+            color: '#ffffff',
+            weight: 3,
+            fillOpacity: 1
+          }).addTo(state.map);
+
+          document.getElementById('area-search-wrap').classList.remove('hidden');
+        },
+        () => {
+          hideLoading();
+          showToast('位置情報の取得が許可されませんでした');
+        },
+        { enableHighAccuracy: true, timeout: 8000 }
+      );
+    }
+
+    // ==================== 詳細ボトムシート ====================
+    function openDetailSheet(spot, isSaved) {
+      // 保存済みデータがあればそちらを優先マージ
+      const existing = state.savedSpots.find(s => s.place_id === spot.place_id);
+      const target = existing ? { ...spot, ...existing } : spot;
+      const savedFlag = Boolean(existing || isSaved);
+
+      state.currentSpot = target;
+      state.formState = {
+        is_favorite: Boolean(target.is_favorite),
+        status: target.status || '行きたい',
+        rating: Number(target.rating || 0),
+        dog_tags: Array.isArray(target.dog_tags) ? [...target.dog_tags] : []
+      };
+
+      // 基本情報表示
+      document.getElementById('d-category').textContent = target.category || 'カフェ';
+      document.getElementById('d-name').textContent = target.name;
+      document.getElementById('d-address').textContent = target.address || '住所情報なし';
+
+      // 犬同伴バッジ
+      const dogBadge = document.getElementById('d-allows-dogs');
+      if (target.allows_dogs === true) {
+        dogBadge.textContent = 'Google情報: 犬同伴OK';
+        dogBadge.className = 'px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold rounded-md';
+      } else if (target.allows_dogs === false) {
+        dogBadge.textContent = 'Google情報: 犬同伴不可の可能性';
+        dogBadge.className = 'px-2 py-0.5 bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-semibold rounded-md';
+      } else {
+        dogBadge.className = 'hidden';
+      }
+
+      // Google評価
+      const gRating = document.getElementById('d-google-rating');
+      if (target.google_rating) {
+        gRating.classList.remove('hidden');
+        gRating.classList.add('inline-flex');
+        gRating.querySelector('span').textContent = `Google ${target.google_rating}`;
+      } else {
+        gRating.classList.add('hidden');
+        gRating.classList.remove('inline-flex');
+      }
+
+      // Googleマップリンク
+      const mapsLink = document.getElementById('d-maps-link');
+      mapsLink.href = target.google_maps_url || `https://www.google.com/maps/search/?api=1&query=${target.lat},${target.lng}`;
+
+      // 営業時間
+      const hoursBtn = document.getElementById('d-btn-hours');
+      const hoursBox = document.getElementById('d-hours-box');
+      hoursBox.classList.add('hidden');
+      if (target.opening_hours && target.opening_hours.length > 0) {
+        hoursBtn.classList.remove('hidden');
+        hoursBox.innerHTML = target.opening_hours.map(line => `<div>${escapeHtml(line)}</div>`).join('');
+      } else {
+        hoursBtn.classList.add('hidden');
+      }
+
+      // フォーム要素反映
+      document.getElementById('d-memo').value = target.memo || '';
+      document.getElementById('d-btn-delete').classList.toggle('hidden', !savedFlag);
+      document.getElementById('d-btn-save').textContent = savedFlag ? '記録を更新' : 'マイリストに保存';
+
+      renderFavoriteButton();
+      renderStatusButtons();
+      renderRatingStars();
+      renderDogTags();
+
+      // アニメーション表示
+      const modal = document.getElementById('detail-modal');
+      const backdrop = document.getElementById('detail-backdrop');
+      const panel = document.getElementById('detail-panel');
+
+      modal.classList.remove('hidden');
+      requestAnimationFrame(() => {
+        backdrop.classList.remove('opacity-0');
+        panel.classList.remove('translate-y-full');
+      });
+    }
+
+    function closeDetailSheet() {
+      const modal = document.getElementById('detail-modal');
+      const backdrop = document.getElementById('detail-backdrop');
+      const panel = document.getElementById('detail-panel');
+
+      backdrop.classList.add('opacity-0');
+      panel.classList.add('translate-y-full');
+      setTimeout(() => {
+        modal.classList.add('hidden');
+      }, 280);
+    }
+
+    function renderFavoriteButton() {
+      const btn = document.getElementById('d-btn-fav');
+      const active = state.formState.is_favorite;
+      btn.className = active
+        ? 'p-2.5 rounded-full bg-rose-50 text-rose-600 transition shrink-0'
+        : 'p-2.5 rounded-full bg-slate-100 text-slate-400 hover:bg-rose-50 transition shrink-0';
+      btn.innerHTML = `<i data-lucide="heart" class="w-5 h-5 ${active ? 'fill-rose-600' : ''}"></i>`;
+      lucide.createIcons();
+    }
+
+    function renderStatusButtons() {
+      document.querySelectorAll('.status-btn').forEach(btn => {
+        const active = btn.dataset.status === state.formState.status;
+        btn.className = active
+          ? 'status-btn px-3 py-1 text-xs font-semibold rounded-lg bg-white text-slate-900 shadow-sm transition'
+          : 'status-btn px-3 py-1 text-xs font-semibold rounded-lg text-slate-500 transition';
+      });
+    }
+
+    function renderRatingStars() {
+      const container = document.getElementById('rating-stars');
+      container.innerHTML = '';
+      for (let i = 1; i <= 5; i++) {
+        const active = i <= state.formState.rating;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'p-1 active:scale-90 transition';
+        btn.innerHTML = `<i data-lucide="star" class="w-6 h-6 ${active ? 'fill-amber-400 text-amber-400' : 'text-slate-300'}"></i>`;
+        btn.addEventListener('click', () => {
+          state.formState.rating = (state.formState.rating === i) ? 0 : i;
+          renderRatingStars();
+        });
+        container.appendChild(btn);
+      }
+      lucide.createIcons();
+    }
+
+    function renderDogTags() {
+      const container = document.getElementById('dog-tags-container');
+      container.innerHTML = '';
+      DOG_TAG_OPTIONS.forEach(tag => {
+        const active = state.formState.dog_tags.includes(tag);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = tag;
+        btn.className = active
+          ? 'px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-900 text-white transition'
+          : 'px-3 py-1.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600 hover:bg-slate-200 transition';
+        btn.addEventListener('click', () => {
+          if (active) {
+            state.formState.dog_tags = state.formState.dog_tags.filter(t => t !== tag);
+          } else {
+            state.formState.dog_tags.push(tag);
+          }
+          renderDogTags();
+        });
+        container.appendChild(btn);
+      });
+    }
+
+    // ==================== マイリスト描画 ====================
+    function renderSavedList() {
+      const container = document.getElementById('saved-list-container');
+      let items = [...state.savedSpots];
+
+      if (state.listFilter === 'favorite') {
+        items = items.filter(s => s.is_favorite);
+      } else if (state.listFilter === 'want') {
+        items = items.filter(s => s.status === '行きたい');
+      } else if (state.listFilter === 'visited') {
+        items = items.filter(s => s.status === '行った');
+      }
+
+      if (state.listSort === 'rating') {
+        items.sort((a, b) => (b.rating || 0) - (a.rating || 0));
+      } else {
+        items.sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
+      }
+
+      document.getElementById('list-count').textContent = `${items.length}件のスポット`;
+
+      if (items.length === 0) {
+        container.innerHTML = `
+          <div class="text-center py-16 text-slate-400">
+            <p class="text-sm font-medium">保存されたスポットがありません</p>
+            <p class="text-xs mt-1">マップから検索して保存してみましょう</p>
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = items.map(spot => {
+        const stars = spot.rating > 0
+          ? `<span class="text-amber-500 text-xs font-semibold tracking-tighter">${'★'.repeat(spot.rating)}${'☆'.repeat(5 - spot.rating)}</span>`
+          : '';
+        const tags = (spot.dog_tags || []).map(t =>
+          `<span class="px-2 py-0.5 bg-slate-100 text-slate-600 text-[10px] font-medium rounded-md">${escapeHtml(t)}</span>`
+        ).join('');
+        const statusColor = spot.status === '行った'
+          ? 'bg-emerald-50 text-emerald-700'
+          : 'bg-amber-50 text-amber-700';
+
+        return `
+          <div data-id="${escapeHtml(spot.place_id)}" class="saved-card bg-white rounded-2xl p-4 border border-slate-200/80 shadow-sm active:scale-[0.99] transition cursor-pointer">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5 mb-1">
+                  <span class="px-2 py-0.5 text-[10px] font-semibold rounded-md ${statusColor}">${escapeHtml(spot.status || '行きたい')}</span>
+                  <span class="text-[11px] text-slate-400 font-medium">${escapeHtml(spot.category || 'カフェ')}</span>
+                  ${stars}
+                </div>
+                <h3 class="text-sm font-bold text-slate-900 truncate">${escapeHtml(spot.name)}</h3>
+                <p class="text-xs text-slate-500 truncate mt-0.5">${escapeHtml(spot.address || '')}</p>
+              </div>
+              ${spot.is_favorite ? '<span class="text-rose-500 shrink-0"><i data-lucide="heart" class="w-4 h-4 fill-rose-500"></i></span>' : ''}
+            </div>
+            ${tags ? `<div class="flex flex-wrap gap-1 mt-2.5">${tags}</div>` : ''}
+            ${spot.memo ? `<p class="text-xs text-slate-600 mt-2.5 bg-slate-50 rounded-xl p-2.5 line-clamp-2">${escapeHtml(spot.memo)}</p>` : ''}
+          </div>
+        `;
+      }).join('');
+
+      lucide.createIcons();
+
+      container.querySelectorAll('.saved-card').forEach(card => {
+        card.addEventListener('click', () => {
+          const spot = state.savedSpots.find(s => s.place_id === card.dataset.id);
+          if (!spot) return;
+          switchTab('map');
+          if (spot.lat && spot.lng) {
+            state.map.setView([spot.lat, spot.lng], 16);
+          }
+          openDetailSheet(spot, true);
+        });
+      });
+    }
+
+    // ==================== モーダル・ユーティリティ ====================
+    function openManualModal() {
+      document.getElementById('manual-modal').classList.remove('hidden');
+    }
+    function closeManualModal() {
+      document.getElementById('manual-modal').classList.add('hidden');
+    }
+    function openSettingsModal() {
+      document.getElementById('input-gas-url').value = state.gasUrl;
+      document.getElementById('settings-modal').classList.remove('hidden');
+    }
+    function closeSettingsModal() {
+      document.getElementById('settings-modal').classList.add('hidden');
+    }
+
+    function showLoading(text) {
+      document.getElementById('loading-text').textContent = text || '読み込み中...';
+      document.getElementById('loading-overlay').classList.remove('hidden');
+    }
+    function hideLoading() {
+      document.getElementById('loading-overlay').classList.add('hidden');
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add('hidden'), 2800);
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&')
+        .replace(/</g, '<')
+        .replace(/>/g, '>')
+        .replace(/"/g, '"')
+        .replace(/'/g, ''');
+    }
+  </script>
+</body>
+</html>
