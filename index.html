@@ -462,11 +462,10 @@
         tap: false
       }).setView([35.6812, 139.7671], 14);
 
-      // シンプルモダンな地図タイル (CartoDB Positron)
-      L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-        attribution: '© OpenStreetMap © CARTO',
-        subdomains: 'abcd',
-        maxZoom: 19
+      // 国土地理院タイル（キー不要・標準地図）
+      L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', {
+        attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>',
+        maxZoom: 18
       }).addTo(state.map);
 
       state.markerLayer = L.layerGroup().addTo(state.map);
