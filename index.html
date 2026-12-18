@@ -889,7 +889,21 @@
       navigator.geolocation.getCurrentPosition(
         (pos) => {
           if (!silent) hideLoading();
-          /* 略（既存の処理はそのまま） */
+          const { latitude, longitude } = pos.coords;
+          state.map.setView([latitude, longitude], 15);
+        
+          if (state.userLocationMarker) {
+            state.map.removeLayer(state.userLocationMarker);
+          }
+          state.userLocationMarker = L.circleMarker([latitude, longitude], {
+            radius: 7,
+            fillColor: '#2563eb',
+            color: '#ffffff',
+            weight: 3,
+            fillOpacity: 1
+          }).addTo(state.map);
+        
+          document.getElementById('area-search-wrap').classList.remove('hidden');
         },
         () => {
           if (!silent) {
